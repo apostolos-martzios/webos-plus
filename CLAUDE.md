@@ -52,6 +52,7 @@ custom_components/webos_plus/
                      the integration folder; the webOS logo + a red "+" (HA restart to pick up)
 tv/agent.sh          root agent for the TV (BusyBox sh + awk), forced command of one SSH key
 THIRD_PARTY_NOTICES.md  credits + full MIT text for the bundled card
+docs/logo.png docs/dark_logo.png  README title logo: brand/*logo@2x.png cropped to the letters
 hacs.json            HACS metadata (min HA 2026.11.0)
 ```
 
@@ -86,6 +87,15 @@ hacs.json            HACS metadata (min HA 2026.11.0)
   the Show inputs button with an Input select (`client.set_input`).
 - **TV shell quirks**: `luna-send` prints nothing when stdin is closed (no TTY): use
   `sleep 1 | luna-send -n 1 ...` or `ssh -tt`. BusyBox `timeout -t N`. Dropbear 2022.83.
+- **Logo / brand images**: HA 2026.11 serves a custom integration's own `brand/` folder
+  (`/api/brands/integration/webos_plus/<file>`; files `icon`, `logo`, `dark_*`, `@2x`; read at
+  startup, so restart HA after changing them). They are the `webostv` images from
+  brands.home-assistant.io with a red "+" (RGB 195,0,54, stroke 22 px at 2x, centred on the
+  capitals) drawn with Pillow at 4x and downscaled; icons are the logo shrunk into a square.
+  The README title uses the tight crops in `docs/`, baseline-aligned (no `align`), height 32.
+  webOS/LG are LG trademarks; README Credits says so.
+- **README buttons**: the My Home Assistant badges (`hacs_repository`, `config_flow_start`)
+  are plain `my.home-assistant.io/redirect/...` links; no registration needed.
 - **Dashboard strategy**: `window.customStrategies.push({type: "webos-plus", strategyType:
   "dashboard", ...})` + element `ll-strategy-dashboard-webos-plus` with `static async
   generate(config, hass)`. HA 2026.11 lists it under Add dashboard. Entities are found in

@@ -1,6 +1,6 @@
 # TODO
 
-Status: **0.5.0** (2026-11-13): network + storage sensors for the TV Stats app, Input select. Phases 1-3 and the built-in dashboard are done; see
+Status: **0.5.1** (2026-11-17): logo (brand images) and My Home Assistant install buttons; 0.5.0 (2026-11-13) added network + storage sensors for the TV Stats app and the Input select. Phases 1-3 and the built-in dashboard are done; see
 `CHANGELOG.md`.
 
 ## Next up
