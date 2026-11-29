@@ -352,10 +352,26 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.tasks)
         self.assertEqual(self.mode.options, ["hdrGame", "hdrCinema"])
         self.client.request.return_value = {"alertId": "test"}
+        before_write = time.monotonic()
         await self.mode.async_select_option("hdrCinema")
+        self.assertEqual(self.mode.current_option, "hdrCinema")
+        snapshot = self.main.root_settings.copy()
+        self.assertEqual(snapshot["pictureMode"], "hdrGame")
+        self.main.replace_root(snapshot, before_write)
+        self.assertEqual(self.mode.current_option, "hdrCinema")
+        # A post-settle read can report that the TV kept the previous mode.
+        self.main.replace_root(snapshot, time.monotonic() + 2)
+        self.assertEqual(self.mode.current_option, "hdrGame")
+        await self.mode.async_select_option("hdrCinema")
+        self.main.replace_root(snapshot | {"pictureMode": "hdrCinema"}, time.monotonic() + 2)
+        self.assertEqual(self.mode.current_option, "hdrCinema")
+        self.assertNotIn("pictureMode", self.main._pending_selects)
+        self.replies["picture"]["settings"]["pictureMode"] = "hdrCinema"
+        await self.mode.async_select_option("hdrGame")
         self.assertEqual(self.mode.current_option, "hdrGame")
         self.replies["picture"] = fixture("sdr")
         await self.sample()
+        self.assertEqual(self.mode.current_option, "eco")
         self.assertIn("eco", self.mode.options)
         self.assertNotIn("hdrGame", self.mode.options)
 

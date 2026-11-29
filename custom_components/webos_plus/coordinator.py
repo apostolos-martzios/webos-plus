@@ -136,7 +136,7 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
     @property
     def picture_mode(self) -> str | None:
         if self.agent:
-            return self.root_settings.get("pictureMode")
+            return self.settings.get("pictureMode")
         return self.assumed_mode
 
     def replace_root(self, sample: dict[str, Any], sampled_at: float = 0.0) -> None:
@@ -352,10 +352,11 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
             self.client, LUNA_SET_SYSTEM_SETTINGS, {"category": category, "settings": {key: value}}
         )
         if (
-            key in ("energySaving", "soundMode")
+            key in ("pictureMode", "energySaving", "soundMode")
             and generation == self.generation
             and self.is_on
             and key in self.root_settings
+            and (key != "pictureMode" or value in self.picture_options)
         ):
             self._pending_selects[key] = (value, time.monotonic())
             self.async_update_listeners()

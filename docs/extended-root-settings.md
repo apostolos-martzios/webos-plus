@@ -1,6 +1,6 @@
 # Install and verify the extended settings build
 
-This fork build is **0.6.0b3**, with **TV agent protocol 3**. It targets Home Assistant 2026.11 or later. The recordings in `tests/fixtures/` came from a rooted 2019 LG C9. The modified integration has been tested with those recordings, a local SSH server, and Home Assistant 2026.11.3. Testing the deployed code on a physical TV is still pending.
+This fork build is **0.6.0b4**, with **TV agent protocol 3**. It targets Home Assistant 2026.11 or later. The recordings in `tests/fixtures/` came from a rooted 2019 LG C9. The modified integration has been tested with those recordings, a local SSH server, and Home Assistant 2026.11.3. Testing the deployed code on a physical TV is still pending.
 
 ## Install this local development branch
 
@@ -34,7 +34,7 @@ This fork build is **0.6.0b3**, with **TV agent protocol 3**. It targets Home As
    cat custom_components/webos_plus/manifest.json
    ```
 
-5. Confirm the manifest shows `0.6.0b3`. Restart **Home Assistant**. For an existing entry, open **Settings → Devices & services → LG webOS TV Plus → Configure**. For a first installation, choose **Add integration → LG webOS TV Plus**, enter the TV's address and accept pairing on the TV. Configure this integration through the UI. If using the supplied development sandbox, its sample `webos_plus:` YAML line is unnecessary and HA flags it during configuration checking.
+5. Confirm the manifest shows `0.6.0b4`. Restart **Home Assistant**. For an existing entry, open **Settings → Devices & services → LG webOS TV Plus → Configure**. For a first installation, choose **Add integration → LG webOS TV Plus**, enter the TV's address and accept pairing on the TV. Configure this integration through the UI. If using the supplied development sandbox, its sample `webos_plus:` YAML line is unnecessary and HA flags it during configuration checking.
 
 ### Installing through Marketplace/HACS later
 
@@ -95,7 +95,7 @@ The existing controls keep their unique IDs and write transport. **Backlight** r
 
 The C9 can accept a write without delivering the SSAP update needed to show its result. Also, aiowebostv 2.0 permits one subscription per URI. Subscribing separately to sound at the same URI displaced picture updates in 0.5.1. This build keeps one subscription, preferring picture, and periodically reads settings missing from the subscription or root snapshot. The precise SSAP rejection or response on an individual C9 still requires observation on that TV.
 
-Root settings refresh about every 30 seconds while on, with a refresh on a foreground app change or wake. The existing TV Stats app retains its five-second telemetry interval. Root-backed Energy saving and Sound mode selectors display the requested option after a successful HA write until the settled read reports the actual value. Repeated writes share a readback after a 1.5-second settling period. A later regular poll also catches delayed changes. SSH requests are serialized on one reusable, pinned connection. A root snapshot supersedes older observations for its keys. A newer valid SSAP observation can update the state immediately. Empty or failed SSAP reads cannot erase a valid root value. Missing root keys drop out on the next sample. Power loss or an app transition invalidates the old context, including in-flight responses. Settings entities become unavailable while off. The main coordinator continues its normal reachability checks.
+Root settings refresh about every 30 seconds while on, with a refresh on a foreground app change or wake. The existing TV Stats app retains its five-second telemetry interval. Root-backed Picture mode, Energy saving and Sound mode selectors display the requested option after a successful HA write until the settled read reports the actual value. Repeated writes share a readback after a 1.5-second settling period. A later regular poll also catches delayed changes. SSH requests are serialized on one reusable, pinned connection. A root snapshot supersedes older observations for its keys. A newer valid SSAP observation can update the state immediately. Empty or failed SSAP reads cannot erase a valid root value. Missing root keys drop out on the next sample. Power loss or an app transition invalidates the old context, including in-flight responses. Settings entities become unavailable while off. The main coordinator continues its normal reachability checks.
 
 Enable additional entities on the TV's HA device page under **Entities** (show disabled entities). They are disabled by default and read-only:
 
@@ -197,7 +197,7 @@ Paths in the first group are under `custom_components/webos_plus/`.
 | `media_player.py` | Uses the same sound-output fallback for media attributes and volume capabilities. |
 | `sensor.py` | Adds disabled-by-default picture, sound and HDR diagnostics. |
 | `strings.json`, `translations/en.json` | Supply entity names, HDR labels and refreshed agent option text. |
-| `manifest.json` | Identifies the fork build as 0.6.0b3. |
+| `manifest.json` | Identifies the fork build as 0.6.0b4. |
 
 | Repository path | Change |
 | --- | --- |

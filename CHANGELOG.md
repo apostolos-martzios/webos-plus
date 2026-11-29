@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0b4 — picture mode feedback
+
+- Keep the selected picture mode visible after a successful write while waiting for agent readback. The TV continues to determine the available modes and the confirmed value.
+
 ## 0.6.0b3 — selector feedback
 
 - Keep a successful HA Energy saving or Sound mode selection visible during the settling period when agent readback is available. A fresh TV read reconciles the selection. Remote changes continue to appear on the regular poll.
