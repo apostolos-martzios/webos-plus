@@ -31,6 +31,13 @@ class EntryLifecycle(unittest.IsolatedAsyncioTestCase):
                     },
                     hass,
                 )
+                # Exercise the same handler lookup as Settings -> Add integration.
+                flow = await hass.config_entries.flow.async_init(
+                    "webos_plus", context={"source": "user"}
+                )
+                self.assertEqual(flow["type"], "form")
+                self.assertEqual(flow["step_id"], "user")
+                hass.config_entries.flow.async_abort(flow["flow_id"])
                 entry = ConfigEntry(
                     domain="webos_plus",
                     title="Fixture TV",

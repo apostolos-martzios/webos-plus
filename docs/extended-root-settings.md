@@ -1,6 +1,6 @@
 # Install and verify the extended settings build
 
-This fork build is **0.6.0b1**, with **TV agent protocol 3**. It targets Home Assistant 2026.11 or later. The recordings in `tests/fixtures/` came from a rooted 2019 LG C9. The modified integration has been tested with those recordings, a local SSH server, and Home Assistant 2026.11.3. Testing the deployed code on a physical TV is still pending.
+This fork build is **0.6.0b2**, with **TV agent protocol 3**. It targets Home Assistant 2026.11 or later. The recordings in `tests/fixtures/` came from a rooted 2019 LG C9. The modified integration has been tested with those recordings, a local SSH server, and Home Assistant 2026.11.3. Testing the deployed code on a physical TV is still pending.
 
 ## Install this local development branch
 
@@ -34,7 +34,7 @@ This fork build is **0.6.0b1**, with **TV agent protocol 3**. It targets Home As
    cat custom_components/webos_plus/manifest.json
    ```
 
-5. Confirm the manifest shows `0.6.0b1`. Restart **Home Assistant**. For an existing entry, open **Settings → Devices & services → LG webOS TV Plus → Configure**. For a first installation, choose **Add integration → LG webOS TV Plus**, enter the TV's address and accept pairing on the TV. Configure this integration through the UI. If using the supplied development sandbox, its sample `webos_plus:` YAML line is unnecessary and HA flags it during configuration checking.
+5. Confirm the manifest shows `0.6.0b2`. Restart **Home Assistant**. For an existing entry, open **Settings → Devices & services → LG webOS TV Plus → Configure**. For a first installation, choose **Add integration → LG webOS TV Plus**, enter the TV's address and accept pairing on the TV. Configure this integration through the UI. If using the supplied development sandbox, its sample `webos_plus:` YAML line is unnecessary and HA flags it during configuration checking.
 
 ### Installing through Marketplace/HACS later
 
@@ -178,7 +178,7 @@ luna-send -f -n 1 'luna://com.webos.settingsservice/getSystemSettingDesc' '{"cat
 
 From the repository root with the HA development environment active, run `python -m unittest discover -s tests -v`. This requires HA and the integration's manifest dependencies. The tests use isolated HA storage, fixture responses, a recording replacement for the TV's Luna utility, and a loopback SSH server. They do not require TV access.
 
-The final development run passed all 22 tests on Python 3.14.10 and Home Assistant 2026.11.3. Ruff checks (E4/E7/E9/F/B), ShellCheck, Python compilation and translation parity passed. The agent installation and upgrade commands were also exercised against a temporary local directory with an SSH stand-in.
+The 22 tests exercise Python 3.14.10 and Home Assistant 2026.11.3. The entry lifecycle test also opens the Add integration form. Run the suite with both the built-in LG integration’s pinned aiowebostv 1.1.1 and aiowebostv 2.0.0 to check library compatibility. Ruff checks (E4/E7/E9/F/B), ShellCheck, Python compilation and translation parity passed. The agent installation and upgrade commands were also exercised against a temporary local directory with an SSH stand-in.
 
 ### Changed files
 
@@ -197,7 +197,7 @@ Paths in the first group are under `custom_components/webos_plus/`.
 | `media_player.py` | Uses the same sound-output fallback for media attributes and volume capabilities. |
 | `sensor.py` | Adds disabled-by-default picture, sound and HDR diagnostics. |
 | `strings.json`, `translations/en.json` | Supply entity names, HDR labels and refreshed agent option text. |
-| `manifest.json` | Identifies the fork build as 0.6.0b1. |
+| `manifest.json` | Identifies the fork build as 0.6.0b2. |
 
 | Repository path | Change |
 | --- | --- |

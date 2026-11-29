@@ -14,7 +14,8 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Any, override
 
-from aiowebostv import WebOsClient, WebOsTvError, WebOsTvPairError, WebOsTvState
+from aiowebostv import WebOsClient, WebOsTvPairError, WebOsTvState
+from aiowebostv.exceptions import WebOsTvError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_CLIENT_SECRET, CONF_HOST
 from homeassistant.core import HomeAssistant, callback

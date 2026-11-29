@@ -4,7 +4,7 @@ A Home Assistant custom integration for LG webOS TVs, built on the same
 [`aiowebostv`](https://github.com/home-assistant-libs/aiowebostv) library as the
 built-in **LG webOS TV** integration, with a few things the built-in one doesn't do.
 
-> **Development build 0.6.0b1** adds grouped picture and sound readback for older rooted TVs. The original 0.5.1 release was tested on an LG 55UP7550. This branch uses real LG C9 recordings and still needs physical C9 verification. [Install this build, upgrade the agent, test and roll back](docs/extended-root-settings.md)
+> **Development build 0.6.0b2** adds grouped picture and sound readback for older rooted TVs. The original 0.5.1 release was tested on an LG 55UP7550. This branch uses real LG C9 recordings and still needs physical C9 verification. [Install this build, upgrade the agent, test and roll back](docs/extended-root-settings.md)
 
 ## What's different
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0b2 — config flow compatibility
+
+- Fix the setup dialog failing with “Invalid handler specified” on Home Assistant 2026.11.3 when using its built-in LG integration’s aiowebostv 1.1.1. The TV agent stays at protocol 3.
+
 ## 0.6.0b1 — fork development build
 
 - Read existing picture and sound settings from SSAP and optional protocol 3 grouped reads. Copy this branch’s `tv/agent.sh` to the TV to enable extended reads.
