@@ -46,6 +46,8 @@ from .const import (
 )
 from .settings import SLIDERS, described_modes, identifier, number, parse_settings, picture_choices
 
+WRITE_SETTLE_SECONDS = 1.5
+
 type WebOsPlusConfigEntry = ConfigEntry[WebOsPlusCoordinator]
 
 
@@ -108,6 +110,8 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
         self._next_standard = 0.0
         self._read_after_write: set[str] = set()
         self._settling_categories: set[str] = set()
+        # Requested selector value and completion time of its successful write.
+        self._pending_selects: dict[str, tuple[str, float]] = {}
         self._settle: asyncio.TimerHandle | None = None
         self._fast_until = 0.0
         # Set up later when the root agent is enabled
@@ -117,7 +121,12 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
     @property
     def settings(self) -> dict[str, Any]:
         """Latest valid observations. A new root sample supersedes earlier pushes."""
-        return self.root_settings | {key: value for key, (_, value) in self._standard.items()}
+        values = self.root_settings | {key: value for key, (_, value) in self._standard.items()}
+        now = time.monotonic()
+        for key, (requested, written_at) in self._pending_selects.items():
+            if now - written_at < AGENT_POLL:
+                values[key] = requested
+        return values
 
     @property
     def sound_output(self) -> str | None:
@@ -141,6 +150,11 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
             for key, observation in self._standard.items()
             if observation[0] > sampled_at or (key not in sample and not context_changed)
         }
+        # A read already in progress at write time can still contain the old
+        # option. Only a read started after settling can confirm or reject it.
+        for key, (_, written_at) in list(self._pending_selects.items()):
+            if context_changed or not sampled_at or sampled_at >= written_at + WRITE_SETTLE_SECONDS:
+                del self._pending_selects[key]
         self._root_sample_at = sampled_at
         self.root_settings = sample
 
@@ -333,16 +347,25 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
             # Check the live context before dispatching an option from an older UI.
             if not await self.agent.async_check_picture_mode(value):
                 return
+        generation = self.generation
         await async_luna_request(
             self.client, LUNA_SET_SYSTEM_SETTINGS, {"category": category, "settings": {key: value}}
         )
+        if (
+            key in ("energySaving", "soundMode")
+            and generation == self.generation
+            and self.is_on
+            and key in self.root_settings
+        ):
+            self._pending_selects[key] = (value, time.monotonic())
+            self.async_update_listeners()
         if key == "pictureMode" and not self.agent:
             self.assumed_mode = value
             self.async_update_listeners()
         self._settling_categories.add(category)
         if self._settle:
             self._settle.cancel()
-        self._settle = self.hass.loop.call_later(1.5, self._refresh_after_write)
+        self._settle = self.hass.loop.call_later(WRITE_SETTLE_SECONDS, self._refresh_after_write)
 
     @property
     def picture_options(self) -> list[str]:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0b3 — selector feedback
+
+- Keep a successful HA Energy saving or Sound mode selection visible during the settling period when agent readback is available. A fresh TV read reconciles the selection. Remote changes continue to appear on the regular poll.
+
 ## 0.6.0b2 — config flow compatibility
 
 - Fix the setup dialog failing with “Invalid handler specified” on Home Assistant 2026.11.3 when using its built-in LG integration’s aiowebostv 1.1.1. The TV agent stays at protocol 3.

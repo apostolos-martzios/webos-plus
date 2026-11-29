@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -208,6 +209,24 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.light.native_value, 73)
         await self.sample()
         self.assertEqual(self.light.native_value, 80)
+
+    async def test_selects_keep_requested_value_until_settled_read(self):
+        await self.sample()
+        sound, energy = (SettingSelect(self.entry, d) for d in SETTING_SELECTS)
+        self.client.request.return_value = {"alertId": "test"}
+        snapshot = self.main.root_settings.copy()
+        before_write = time.monotonic()
+        await sound.async_select_option("music")
+        await energy.async_select_option("off")
+        self.main.replace_root(snapshot, before_write)
+        self.main._apply_standard("picture", fixture("sdr"), time.monotonic(), full=False)
+        self.assertEqual((sound.current_option, energy.current_option), ("music", "off"))
+        # The TV applied sound but refused energy saving. Both actual values win.
+        self.main.replace_root(snapshot | {"soundMode": "music"}, time.monotonic() + 2)
+        self.assertEqual((sound.current_option, energy.current_option), ("music", "auto"))
+        await energy.async_select_option("off")
+        self.main.replace_root({})
+        self.assertFalse(self.main._pending_selects)
 
     async def test_basic_category_fallback_independent_of_sound(self):
         self.replies["picture"] = {"returnValue": False}
