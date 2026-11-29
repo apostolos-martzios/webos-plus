@@ -8,19 +8,32 @@
 # and add to /home/root/.ssh/authorized_keys (one line):
 #   command="/var/lib/webos-plus/agent",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... webos_plus
 #
-# Commands (from SSH_ORIGINAL_COMMAND): version | stats | telemetry | picture | sound | picture-modes | free-memory
+# Commands (from SSH_ORIGINAL_COMMAND): version | stats | telemetry | picture[-basic] | sound[-basic] | picture-modes | free-memory
 # stats: memory, CPU, load, uptime, network byte counters, storage, picture mode, top processes.
-# Output is one JSON object per call. Plain BusyBox sh + awk, no other tools.
+# Output is one JSON object per call. Requires the TV's BusyBox tools and luna-send.
 
 VERSION=3
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
-# luna-send exits without output when its stdin is closed (as it is over SSH
-# without a TTY), so keep stdin open: 1 s is enough for a normal reply,
-# retry with 3 s if nothing came back.
+# Dropbear does not allocate a TTY for this key. Keep stdin open briefly
+# and give slow replies one retry. Both old and new BusyBox timeout syntaxes
+# exist on webOS; the SSH client also enforces a command deadline.
+luna_once() {
+  if command -v timeout >/dev/null 2>&1; then
+    if timeout -t 1 true 2>/dev/null; then
+      timeout -t 5 luna-send -n 1 "$1" "$2"
+    else
+      timeout 5 luna-send -n 1 "$1" "$2"
+    fi
+  else
+    luna-send -n 1 "$1" "$2"
+  fi
+}
+
 luna() {
-  out=$(sleep 1 | luna-send -n 1 "$1" "$2" 2>/dev/null)
-  [ -n "$out" ] || out=$(sleep 3 | luna-send -n 1 "$1" "$2" 2>/dev/null)
+  # One extra byte lets HA reject an oversized reply instead of parsing a prefix.
+  out=$(sleep 1 | luna_once "$1" "$2" 2>/dev/null | head -c 65537)
+  [ -n "$out" ] || out=$(sleep 3 | luna_once "$1" "$2" 2>/dev/null | head -c 65537)
   printf '%s\n' "$out"
 }
 
@@ -93,8 +106,11 @@ free_memory() {
   before=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
   fg=$(luna luna://com.webos.applicationManager/getForegroundAppInfo '{}' \
        | sed -n 's/.*"appId":"\([^"]*\)".*/\1/p')
+  case "$fg" in
+    ""|*[!a-zA-Z0-9._-]*) echo '{"error":"unknown foreground app"}'; return 1 ;;
+  esac
   ids=$(luna luna://com.webos.applicationManager/running '{}' \
-       | tr '{' '\n' | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+       | tr '{' '\n' | sed -n 's/.*"id":"\([a-zA-Z0-9._-][a-zA-Z0-9._-]*\)".*/\1/p')
   closed=""
   for id in $ids; do
     case "$id" in

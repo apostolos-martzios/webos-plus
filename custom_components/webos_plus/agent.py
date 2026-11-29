@@ -7,17 +7,30 @@ pinned the first time the connection is tested.
 """
 
 import asyncio
-from contextlib import suppress
 import json
+from contextlib import suppress
 from typing import Any
 
 import asyncssh
 
 from .const import LOGGER
+from .settings import identifier
 
 AGENT_USER = "root"
 AGENT_TIMEOUT = 20  # seconds for one command (stats takes about 1 s)
-COMMANDS = frozenset({"version", "stats", "telemetry", "picture", "picture-basic", "sound", "sound-basic", "picture-modes", "free-memory"})
+COMMANDS = frozenset(
+    {
+        "version",
+        "stats",
+        "telemetry",
+        "picture",
+        "picture-basic",
+        "sound",
+        "sound-basic",
+        "picture-modes",
+        "free-memory",
+    }
+)
 MAX_REPLY = 64 * 1024
 KEY_COMMENT = "webos_plus"
 
@@ -32,6 +45,58 @@ class AgentReplyError(AgentError):
 
 class AgentAuthError(AgentError):
     """The TV refused the key (not installed in authorized_keys)."""
+
+
+def _counter(value: Any) -> int | None:
+    return value if type(value) is int and 0 <= value < 2**64 else None
+
+
+def _stats(raw: dict) -> dict:
+    """Validate telemetry before it reaches calculations and entity attributes."""
+    stats = {}
+    for key in (
+        "version",
+        "MemTotal_kb",
+        "MemAvailable_kb",
+        "SwapTotal_kb",
+        "SwapFree_kb",
+        "netflix_kb",
+    ):
+        if (value := _counter(raw.get(key))) is not None:
+            stats[key] = value
+    for key, limit in (("cpu_pct", 100), ("load1", 1_000_000), ("uptime_s", 3_155_760_000)):
+        value = raw.get(key)
+        if type(value) in (int, float) and 0 <= value <= limit:
+            stats[key] = value
+    for key in ("picture_mode", "dynamic_range"):
+        if value := identifier(raw.get(key)):
+            stats[key] = value
+    net = raw.get("net_bytes")
+    if isinstance(net, list) and len(net) == 2 and all(_counter(n) is not None for n in net):
+        stats["net_bytes"] = net
+    storage = raw.get("storage")
+    if isinstance(storage, list):
+        stats["storage"] = [
+            row
+            for row in storage[:3]
+            if isinstance(row, list)
+            and len(row) == 3
+            and row[0] in ("apps", "data", "tmp")
+            and all(_counter(n) is not None for n in row[1:])
+        ]
+    top = raw.get("top")
+    if isinstance(top, list):
+        stats["top"] = [
+            row
+            for row in top[:5]
+            if isinstance(row, list)
+            and len(row) == 2
+            and isinstance(row[0], str)
+            and row[0].isprintable()
+            and len(row[0]) <= 64
+            and _counter(row[1]) is not None
+        ]
+    return stats
 
 
 def generate_key() -> str:
@@ -111,7 +176,8 @@ class TvAgent:
     @staticmethod
     async def _read_reply(conn: asyncssh.SSHClientConnection, command: str) -> dict[str, Any]:
         """Bound stdout while streaming. Never log remote output."""
-        async with conn.create_process(command, encoding=None, stderr=asyncssh.DEVNULL) as proc:
+        proc = await conn.create_process(command, encoding=None, stderr=asyncssh.DEVNULL)
+        try:
             buf = bytearray()
             while chunk := await proc.stdout.read(8192):
                 buf.extend(chunk)
@@ -120,12 +186,31 @@ class TvAgent:
             await proc.wait_closed()
             if proc.exit_status != 0:
                 raise AgentReplyError(f"{command}: agent command failed")
+        finally:
+            # Do not wait outside the command timeout for a stalled peer.
+            proc.close()
         try:
             data = json.loads(buf)
-        except (ValueError, RecursionError) as err:
-            raise AgentReplyError(f"{command}: invalid JSON") from err
+        except ValueError, RecursionError:
+            raise AgentReplyError(f"{command}: invalid JSON") from None
         if not isinstance(data, dict) or "error" in data:
             raise AgentReplyError(f"{command}: invalid reply")
+        if command in ("stats", "telemetry"):
+            return _stats(data)
+        if command == "free-memory":
+            # Its result is used in a log message. Only pass the expected fields.
+            closed = data.get("closed")
+            if (
+                not isinstance(closed, list)
+                or len(closed) > 256
+                or not all(identifier(i) for i in closed)
+            ):
+                raise AgentReplyError("free-memory: invalid app list")
+            return {
+                "closed": closed,
+                "mem_available_before_kb": _counter(data.get("mem_available_before_kb")),
+                "mem_available_after_kb": _counter(data.get("mem_available_after_kb")),
+            }
         return data
 
     async def _async_close(self) -> None:

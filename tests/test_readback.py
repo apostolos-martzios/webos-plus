@@ -2,10 +2,10 @@
 
 import asyncio
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import asyncssh
@@ -13,7 +13,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.webos_plus.agent import (
-    MAX_REPLY, AgentError, AgentReplyError, TvAgent, generate_key,
+    MAX_REPLY,
+    AgentError,
+    AgentReplyError,
+    TvAgent,
+    generate_key,
 )
 from custom_components.webos_plus.coordinator import WebOsPlusAgentCoordinator, WebOsPlusCoordinator
 from custom_components.webos_plus.number import NUMBERS, PictureNumber
@@ -41,8 +45,14 @@ class Parsing(unittest.TestCase):
                 self.assertEqual(parsed["hdrDynamicToneMapping"], "HGIG")
 
     def test_invalid_envelope(self):
-        for data in ([], None, {}, {"settings": []}, fixture("sound"),
-                     fixture("sdr") | {"returnValue": False}):
+        for data in (
+            [],
+            None,
+            {},
+            {"settings": []},
+            fixture("sound"),
+            fixture("sdr") | {"returnValue": False},
+        ):
             self.assertEqual(parse_settings("picture", data), {})
 
 
@@ -64,23 +74,30 @@ class AgentProtocol(unittest.IsolatedAsyncioTestCase):
     async def test_command_timeout_closes_channel_and_connection(self):
         conn = MagicMock()
         conn.wait_closed = AsyncMock()
-        with patch.object(self.agent, "_async_connect", AsyncMock(return_value=conn)), \
-             patch.object(self.agent, "_read_reply", AsyncMock(side_effect=TimeoutError())), \
-             self.assertRaises(AgentError):
+        with (
+            patch.object(self.agent, "_async_connect", AsyncMock(return_value=conn)),
+            patch.object(self.agent, "_read_reply", AsyncMock(side_effect=TimeoutError())),
+            self.assertRaises(AgentError),
+        ):
             await self.agent.async_run("picture")
         conn.close.assert_called_once()
         self.assertIsNone(self.agent._conn)
 
     async def test_bad_replies_do_not_echo_remote_output(self):
         secret = b"sensitive-sentinel"
-        for raw, status in ((secret, 0), (b"[" + secret + b"]", 0),
-                            (b"x" * (MAX_REPLY + 1), 0), (b"{}", 127),
-                            (b'{"error":"sensitive-sentinel"}', 0)):
+        for raw, status in (
+            (secret, 0),
+            (b"[" + secret + b"]", 0),
+            (b"x" * (MAX_REPLY + 1), 0),
+            (b"{}", 127),
+            (b'{"error":"sensitive-sentinel"}', 0),
+        ):
             proc = AsyncMock()
+            proc.close = Mock()
             proc.exit_status = status
             proc.stdout.read.side_effect = [raw, b""]
             conn = MagicMock()
-            conn.create_process.return_value.__aenter__.return_value = proc
+            conn.create_process = AsyncMock(return_value=proc)
             with (
                 self.assertNoLogs("custom_components.webos_plus", level="DEBUG"),
                 self.assertRaises(AgentReplyError) as caught,
@@ -93,8 +110,13 @@ class AgentProtocol(unittest.IsolatedAsyncioTestCase):
         for command in ("picture unexpected", "picture;false", "sound $extra", "unknown", ""):
             with self.assertRaises(AgentError):
                 await self.agent.async_run(command)
-            result = await asyncio.to_thread(subprocess.run, ["sh", script], env={"SSH_ORIGINAL_COMMAND": command},
-                                    capture_output=True, check=False)
+            result = await asyncio.to_thread(
+                subprocess.run,
+                ["sh", script],
+                env={"SSH_ORIGINAL_COMMAND": command},
+                capture_output=True,
+                check=False,
+            )
             self.assertEqual(result.returncode, 2)
             self.assertEqual(json.loads(result.stdout), {"error": "unknown command"})
 
@@ -104,13 +126,19 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.hass = HomeAssistant(temp.name)
-        self.entry = Mock(title="Test TV", unique_id="test", data={"host": "localhost"},
-                          pref_disable_polling=False)
+        self.entry = Mock(
+            title="Test TV",
+            unique_id="test",
+            data={"host": "localhost"},
+            pref_disable_polling=False,
+        )
         self.tasks = []
+
         def create_task(hass, coro, name):
             task = asyncio.create_task(coro, name=name)
             self.tasks.append(task)
             return task
+
         self.entry.async_create_background_task.side_effect = create_task
         self.client = Mock()
         self.client.is_connected.return_value = True
@@ -119,13 +147,21 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         self.client.tv_info.system = {}
         self.client.request = AsyncMock(return_value={})
         self.client.subscribe = AsyncMock()
-        self.main = self.entry.runtime_data = WebOsPlusCoordinator(self.hass, self.entry, self.client)
+        self.main = self.entry.runtime_data = WebOsPlusCoordinator(
+            self.hass, self.entry, self.client
+        )
         await self.main.async_handle_update(self.client.tv_state)
-        self.replies = {"stats": {"version": 3}, "telemetry": {"version": 3},
-                        "picture": fixture("sdr"), "sound": fixture("sound")}
+        self.replies = {
+            "stats": {"version": 3},
+            "telemetry": {"version": 3},
+            "picture": fixture("sdr"),
+            "sound": fixture("sound"),
+        }
         self.ssh = AsyncMock()
         self.ssh.async_run.side_effect = lambda cmd: self.replies.get(cmd, {})
-        self.poll = self.main.agent = WebOsPlusAgentCoordinator(self.hass, self.entry, self.main, self.ssh)
+        self.poll = self.main.agent = WebOsPlusAgentCoordinator(
+            self.hass, self.entry, self.main, self.ssh
+        )
         self.light = PictureNumber(self.entry, NUMBERS[0])
         self.mode = PictureModeSelect(self.entry)
 
@@ -140,7 +176,8 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
 
     async def test_remote_and_context_changes_reach_existing_entities(self):
         for name, mode, light, source, mapping in [
-            ("sdr", "eco", 80, "dtv", "on"), ("hdr", "hdrGame", 100, "hdmi3", "HGIG"),
+            ("sdr", "eco", 80, "dtv", "on"),
+            ("hdr", "hdrGame", 100, "hdmi3", "HGIG"),
             ("sdr", "eco", 80, "dtv", "on"),
         ]:
             self.replies["picture"] = fixture(name)
@@ -151,14 +188,20 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.main.root_settings["input"], source)
             self.assertEqual(self.main.root_settings["hdrDynamicToneMapping"], mapping)
             self.assertEqual("truMotionBlur" in self.main.settings, name == "sdr")
-            self.assertEqual(SettingSelect(self.entry, SETTING_SELECTS[0]).current_option, "standard")
+            self.assertEqual(
+                SettingSelect(self.entry, SETTING_SELECTS[0]).current_option, "standard"
+            )
             self.assertEqual(SettingSelect(self.entry, SETTING_SELECTS[1]).current_option, "auto")
 
     async def test_empty_ssap_cannot_erase_root(self):
         await self.main._async_subscribe_settings()
         pushed = self.client.subscribe.await_args.args[0]
         await self.sample()
-        for reply in ({}, {"settings": {"backlight": None}}, {"returnValue": False, "settings": {"backlight": 0}}):
+        for reply in (
+            {},
+            {"settings": {"backlight": None}},
+            {"returnValue": False, "settings": {"backlight": 0}},
+        ):
             await pushed(reply)
             self.assertEqual(self.light.native_value, 80)
         await pushed({"settings": {"backlight": 73}})
@@ -204,11 +247,13 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
 
     async def test_off_during_poll_and_wake(self):
         started, resume = asyncio.Event(), asyncio.Event()
+
         async def respond(command):
             if command == "picture":
                 started.set()
                 await resume.wait()
             return self.replies.get(command, {})
+
         self.ssh.async_run.side_effect = respond
         poll = asyncio.create_task(self.sample())
         await started.wait()
@@ -247,22 +292,38 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(c.args == ("picture",) for c in self.ssh.async_run.await_args_list), 2)
 
     async def test_reject_invalid_writes_before_io(self):
-        for category, key, value in (("picture", "other", 1), ("shell", "backlight", 50),
-                                     ("sound", "soundMode", "standard;echo"), ("picture", "color", 101),
-                                     ("picture", "color", 1.5), ("picture", "color", True)):
+        for category, key, value in (
+            ("picture", "other", 1),
+            ("shell", "backlight", 50),
+            ("sound", "soundMode", "standard;echo"),
+            ("picture", "color", 101),
+            ("picture", "color", 1.5),
+            ("picture", "color", True),
+        ):
             with self.assertRaises(HomeAssistantError):
                 await self.main.async_set_setting(category, key, value)
         self.client.request.assert_not_called()
 
     async def test_mode_discovery_and_context_guard_at_write_time(self):
-        items = [{"value": mode, "visible": True, "active": True}
-                 for mode in ("eco", "cinema", "hdrEffect", "hdrGame", "hdrCinema")]
-        items += [{"value": "vivid", "active": False, "visible": True},
-                  {"value": "normal", "active": True, "visible": False}]
-        self.replies["picture-modes"] = {"returnValue": True, "results": [{
-            "key": "pictureMode", "category": "picture", "vtype": "ArrayExt",
-            "values": {"arrayExt": items},
-        }]}
+        items = [
+            {"value": mode, "visible": True, "active": True}
+            for mode in ("eco", "cinema", "hdrEffect", "hdrGame", "hdrCinema")
+        ]
+        items += [
+            {"value": "vivid", "active": False, "visible": True},
+            {"value": "normal", "active": True, "visible": False},
+        ]
+        self.replies["picture-modes"] = {
+            "returnValue": True,
+            "results": [
+                {
+                    "key": "pictureMode",
+                    "category": "picture",
+                    "vtype": "ArrayExt",
+                    "values": {"arrayExt": items},
+                }
+            ],
+        }
         await self.sample()
         self.assertEqual(self.mode.options, ["eco", "cinema", "hdrEffect"])
         self.replies["picture"] = fixture("hdr")
@@ -302,13 +363,29 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(hdr.native_value)
         self.assertIsNone(allm.is_on)
 
+    async def test_push_received_during_grouped_read_wins(self):
+        await self.main._async_subscribe_settings()
+        push = self.client.subscribe.await_args.args[0]
+
+        async def during_read(command):
+            if command == "sound":
+                await push({"settings": {"backlight": 77}})
+            return self.replies.get(command, {})
+
+        self.ssh.async_run.side_effect = during_read
+        await self.sample()
+        self.assertEqual(self.light.native_value, 77)
+
 
 class Descriptions(unittest.TestCase):
     def test_synthetic_descriptors_and_other_model_evidence(self):
         from custom_components.webos_plus.settings import described_modes, hdr_type, picture_choices
 
-        row = {"key": "pictureMode", "vtype": "Array",
-               "values": {"array": ["dolbyHdrCinema", "eco", "dolbyHdrGame", "bad;id"]}}
+        row = {
+            "key": "pictureMode",
+            "vtype": "Array",
+            "values": {"array": ["dolbyHdrCinema", "eco", "dolbyHdrGame", "bad;id"]},
+        }
         reply = {"returnValue": True, "results": [row]}
         choices = described_modes(reply)
         self.assertNotIn("bad;id", choices)
@@ -316,8 +393,13 @@ class Descriptions(unittest.TestCase):
         self.assertEqual(picture_choices(sample, choices), ["dolbyHdrCinema", "dolbyHdrGame"])
         self.assertEqual(hdr_type(sample), "dolby_vision")
         self.assertIsNone(hdr_type(sample | {"dynamicRange": "unverified"}))
-        for invalid in (row | {"ui": {"active": False}}, row | {"key": "other"},
-                        row | {"values": []}, row | {"category": "sound"}, {"key": None}):
+        for invalid in (
+            row | {"ui": {"active": False}},
+            row | {"key": "other"},
+            row | {"values": []},
+            row | {"category": "sound"},
+            {"key": None},
+        ):
             self.assertEqual(described_modes(reply | {"results": [invalid]}), [])
         self.assertEqual(described_modes(reply | {"returnValue": False}), [])
         self.assertEqual(picture_choices(sample, []), ["dolbyHdrGame"])

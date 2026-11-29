@@ -9,19 +9,18 @@ Differences from the built-in webostv coordinator:
 """
 
 import asyncio
+import time
 from contextlib import suppress
 from datetime import timedelta
-import time
 from typing import Any, override
 
 from aiowebostv import WebOsClient, WebOsTvError, WebOsTvPairError, WebOsTvState
-from wakeonlan import send_magic_packet
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_CLIENT_SECRET, CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from wakeonlan import send_magic_packet
 
 from .agent import AgentError, AgentReplyError, TvAgent
 from .const import (
@@ -30,21 +29,20 @@ from .const import (
     CONF_BROADCAST,
     CONF_MACS,
     DEFAULT_BROADCAST,
+    ENERGY_SAVING,
     FAST_WINDOW,
     GET_SYSTEM_SETTINGS,
     LOGGER,
     LUNA_SET_SYSTEM_SETTINGS,
-    ENERGY_SAVING,
-    SOUND_MODES,
     PICTURE_MODES,
     POLL_FAST,
     POLL_OFF,
+    SOUND_MODES,
     STATS_APP_IDS,
     SUBSCRIBED_SETTINGS,
     WEBOSTV_EXCEPTIONS,
     WS_PORT,
 )
-
 from .settings import SLIDERS, described_modes, identifier, number, parse_settings, picture_choices
 
 type WebOsPlusConfigEntry = ConfigEntry[WebOsPlusCoordinator]
@@ -55,7 +53,7 @@ async def async_port_open(host: str, port: int, timeout: float = 1.0) -> bool:
     try:
         async with asyncio.timeout(timeout):
             _reader, writer = await asyncio.open_connection(host, port)
-    except (OSError, TimeoutError):
+    except OSError, TimeoutError:
         return False
     writer.close()
     with suppress(OSError):
@@ -98,7 +96,8 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
         )
         self.client = client
         self.host: str = entry.data[CONF_HOST]
-        self._standard: dict[str, Any] = {}
+        self._standard: dict[str, tuple[float, Any]] = {}
+        self._root_sample_at = 0.0
         self.root_settings: dict[str, Any] = {}
         self.assumed_mode: str | None = None
         self.generation = 0
@@ -107,6 +106,7 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
         self._subscription_token = object()
         self._next_standard = 0.0
         self._read_after_write: set[str] = set()
+        self._settling_categories: set[str] = set()
         self._settle: asyncio.TimerHandle | None = None
         self._fast_until = 0.0
         # Set up later when the root agent is enabled
@@ -116,7 +116,12 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
     @property
     def settings(self) -> dict[str, Any]:
         """Latest valid observations. A new root sample supersedes earlier pushes."""
-        return self.root_settings | self._standard
+        return self.root_settings | {key: value for key, (_, value) in self._standard.items()}
+
+    @property
+    def sound_output(self) -> str | None:
+        """Prefer the dedicated sound-output subscription when the TV supports it."""
+        return self.client.tv_state.sound_output or self.root_settings.get("soundOutput")
 
     @property
     def picture_mode(self) -> str | None:
@@ -124,11 +129,32 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
             return self.root_settings.get("pictureMode")
         return self.assumed_mode
 
-    def replace_root(self, sample: dict[str, Any]) -> None:
-        """Publish a complete settings snapshot, dropping missing keys."""
-        for key in sample:
-            self._standard.pop(key, None)
+    def replace_root(self, sample: dict[str, Any], sampled_at: float = 0.0) -> None:
+        """A snapshot supersedes older readings, including keys lost on context change."""
+        context_changed = any(
+            k in sample and k in self.root_settings and sample[k] != self.root_settings[k]
+            for k in ("input", "dynamicRange", "pictureMode")
+        )
+        self._standard = {
+            key: observation
+            for key, observation in self._standard.items()
+            if observation[0] > sampled_at or (key not in sample and not context_changed)
+        }
+        self._root_sample_at = sampled_at
         self.root_settings = sample
+
+    def _apply_standard(self, category: str, payload: dict, started: float, *, full: bool) -> None:
+        values = parse_settings(category, payload, internal=False)
+        for key in SUBSCRIBED_SETTINGS[category]:
+            # A GET can finish after a push or a root snapshot started later.
+            if key in self._standard and self._standard[key][0] > started:
+                continue
+            if key in self.root_settings and self._root_sample_at > started:
+                continue
+            if key in values:
+                self._standard[key] = (started, values[key])
+            elif full:
+                self._standard.pop(key, None)
 
     @property
     def is_on(self) -> bool:
@@ -178,10 +204,10 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
         token = self._subscription_token = object()
         self._subscription = None
         for category, keys in SUBSCRIBED_SETTINGS.items():
+
             async def _on_settings(payload: dict, group: str = category) -> None:
                 if token is self._subscription_token and self.is_on:
-                    values = parse_settings(group, payload, internal=False)
-                    self._standard.update({k: v for k, v in values.items() if k in SUBSCRIBED_SETTINGS[group]})
+                    self._apply_standard(group, payload, time.monotonic(), full=False)
                     self.async_update_listeners()
 
             try:
@@ -191,7 +217,9 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
             except asyncio.CancelledError:
                 raise
             except (WebOsTvError, *WEBOSTV_EXCEPTIONS, ValueError, TypeError, KeyError) as err:
-                LOGGER.debug("%s: %s subscription failed (%s)", self.host, category, type(err).__name__)
+                LOGGER.debug(
+                    "%s: %s subscription failed (%s)", self.host, category, type(err).__name__
+                )
             else:
                 # aiowebostv indexes subscriptions by URI. A second subscription
                 # to this same endpoint would silently unsubscribe the first.
@@ -206,12 +234,16 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
         requested, self._read_after_write = self._read_after_write, set()
         for category, keys in SUBSCRIBED_SETTINGS.items():
             if all(k in self.root_settings for k in keys) or (
-                category == self._subscription and category not in requested
+                category == self._subscription
+                and category not in requested
                 and all(k in self._standard for k in keys)
             ):
                 continue
+            started = time.monotonic()
             try:
-                payload = await self.client.request(GET_SYSTEM_SETTINGS, {"category": category, "keys": keys})
+                payload = await self.client.request(
+                    GET_SYSTEM_SETTINGS, {"category": category, "keys": keys}
+                )
             except asyncio.CancelledError:
                 raise
             except (WebOsTvError, *WEBOSTV_EXCEPTIONS, ValueError, TypeError, KeyError) as err:
@@ -219,12 +251,7 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
                 payload = {}
             if generation != self.generation or not self.is_on:
                 return
-            values = parse_settings(category, payload, internal=False)
-            for key in keys:
-                if key in values:
-                    self._standard[key] = values[key]
-                elif category != self._subscription:
-                    self._standard.pop(key, None)
+            self._apply_standard(category, payload, started, full=category != self._subscription)
 
     async def async_handle_update(self, tv_state: WebOsTvState) -> None:
         """Invalidate old snapshots across power and input/app transitions."""
@@ -291,21 +318,27 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
                 ("picture", "energySaving"): ENERGY_SAVING,
                 ("sound", "soundMode"): SOUND_MODES,
             }.get((category, key), [])
-            if options and value not in options and identifier(value) and value == self.settings.get(key):
-                return
+            if (
+                options
+                and identifier(value)
+                and value not in options
+                and value == self.settings.get(key)
+            ):
+                return  # A reported vendor-specific mode is already active.
             if not identifier(value) or value not in options:
                 raise HomeAssistantError("Unsupported setting or option")
         if key == "pictureMode" and self.agent:
             # A game or stream can enter HDR without the foreground app changing.
             # Check the live context before dispatching an option from an older UI.
-            await self.agent.async_check_picture_mode(value)
+            if not await self.agent.async_check_picture_mode(value):
+                return
         await async_luna_request(
             self.client, LUNA_SET_SYSTEM_SETTINGS, {"category": category, "settings": {key: value}}
         )
         if key == "pictureMode" and not self.agent:
             self.assumed_mode = value
             self.async_update_listeners()
-        self._read_after_write.add(category)
+        self._settling_categories.add(category)
         if self._settle:
             self._settle.cancel()
         self._settle = self.hass.loop.call_later(1.5, self._refresh_after_write)
@@ -319,6 +352,8 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
     @callback
     def _refresh_after_write(self) -> None:
         self._settle = None
+        self._read_after_write.update(self._settling_categories)
+        self._settling_categories.clear()
         if not self.is_on:
             return
         self._next_standard = 0
@@ -382,21 +417,26 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _read_category(self, category: str) -> dict:
-        commands = [f"{category}-basic"] if category in self._basic else [category, f"{category}-basic"]
+        commands = (
+            [f"{category}-basic"] if category in self._basic else [category, f"{category}-basic"]
+        )
         generation = self.main.generation
         for command in commands:
-            if generation != self.main.generation or not self.main.is_on:
+            if not self._current(generation):
                 return {}
             try:
                 reply = await self.agent.async_run(command)
-            except AgentReplyError:
+            except AgentReplyError as err:
+                LOGGER.debug("Agent %s reply rejected: %s", command, err)
                 continue
-            if generation != self.main.generation or not self.main.is_on:
+            if not self._current(generation):
                 return {}
             if values := parse_settings(category, reply):
-                if command.endswith("-basic"):
+                if command.endswith("-basic") and category not in self._basic:
+                    LOGGER.debug("Using basic agent %s query for this input", category)
                     self._basic.add(category)
                 return values
+        LOGGER.debug("No usable agent %s settings", category)
         return {}
 
     def mode_options(self, sample: dict) -> list[str]:
@@ -409,71 +449,91 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _discover_modes(self) -> list[str]:
         try:
             return described_modes(await self.agent.async_run("picture-modes"))
-        except AgentReplyError:
+        except AgentError as err:
+            LOGGER.debug("Picture mode description unavailable (%s)", type(err).__name__)
             return []
 
-    async def async_check_picture_mode(self, option: str) -> None:
+    async def async_check_picture_mode(self, option: str) -> bool:
         """Revalidate the selected identifier immediately before the existing write."""
         generation = self.main.generation
         try:
-            sample = await self._read_category("picture") if self._version >= 3 else parse_settings(
-                "picture", await self.agent.async_run("picture")
+            sample = (
+                await self._read_category("picture")
+                if self._version >= 3
+                else parse_settings("picture", await self.agent.async_run("picture"))
             )
-            if generation != self.main.generation or not self.main.is_on:
+            if not self._current(generation):
                 raise HomeAssistantError("Picture context changed")
+            if sample.get("pictureMode") == option:
+                return False
             if self._version >= 3:
                 options = picture_choices(sample, await self._discover_modes())
             else:
                 options = self.mode_options(sample)
         except AgentError as err:
             raise HomeAssistantError("Could not verify the active picture context") from err
-        if generation != self.main.generation or not self.main.is_on or option not in options:
+        if not self._current(generation) or option not in options:
             self.request_settings()
             raise HomeAssistantError("Picture mode is unavailable in the current context")
+        return True
 
     @callback
     def set_live(self, live: bool) -> None:
         """Poll faster while a stats app shows the values on the TV."""
         self.update_interval = timedelta(seconds=AGENT_POLL_LIVE if live else AGENT_POLL)
 
+    def _current(self, generation: int) -> bool:
+        return self.main.is_on and generation == self.main.generation
+
+    async def _sample_settings(self, generation: int) -> None:
+        started = time.monotonic()
+        self._next_settings = started + AGENT_POLL
+        sample = await self._read_category("picture")
+        if not self._current(generation):
+            return
+        sample.update(await self._read_category("sound"))
+        if not self._current(generation):
+            return
+        context = tuple(sample.get(k) for k in ("input", "dynamicRange", "pictureMode"))
+        if context != self._mode_context or started >= self._mode_expires:
+            candidates = await self._discover_modes() if sample.get("pictureMode") else []
+            if not self._current(generation):
+                return
+            self._mode_candidates, self._mode_context = candidates, context
+            self._mode_expires = started + 300
+        self.main.replace_root(sample, started)
+
     @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Return the agent's stats, or {} while the TV is off."""
         if not self.main.is_on:
-            self._net_prev = None
+            self.invalidate()
+            self.main.replace_root({})
             return {}
         generation = self.main.generation
         try:
+            started = time.monotonic()
             command = "telemetry" if self._version >= 3 else "stats"
             data = await self.agent.async_run(command)
             self._version = data.get("version", 0) if type(data.get("version")) is int else 0
-            if generation != self.main.generation or not self.main.is_on:
+            if not self._current(generation):
                 return {}
             if self._version < 3:
                 sample = {
                     key: value
-                    for key, field in (("pictureMode", "picture_mode"), ("dynamicRange", "dynamic_range"))
+                    for key, field in (
+                        ("pictureMode", "picture_mode"),
+                        ("dynamicRange", "dynamic_range"),
+                    )
                     if (value := identifier(data.get(field))) is not None
                 }
-                self.main.replace_root(sample)
+                self.main.replace_root(sample, started)
             elif time.monotonic() >= self._next_settings:
-                self._next_settings = time.monotonic() + AGENT_POLL
-                sample = await self._read_category("picture")
-                if generation != self.main.generation or not self.main.is_on:
+                await self._sample_settings(generation)
+                if not self._current(generation):
                     return {}
-                context = tuple(sample.get(k) for k in ("input", "dynamicRange", "pictureMode"))
-                if context != self._mode_context or time.monotonic() >= self._mode_expires:
-                    candidates = await self._discover_modes() if sample.get("pictureMode") else []
-                    if generation != self.main.generation or not self.main.is_on:
-                        return {}
-                    self._mode_candidates, self._mode_context = candidates, context
-                    self._mode_expires = time.monotonic() + 300
-                sample.update(await self._read_category("sound"))
-                if generation != self.main.generation or not self.main.is_on:
-                    return {}
-                self.main.replace_root(sample)
         except AgentError as err:
-            if generation != self.main.generation or not self.main.is_on:
+            if not self._current(generation):
                 return {}
             self._version = 0
             self.invalidate()
@@ -486,8 +546,6 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Turn the agent's byte counters into average rates since the last poll."""
         counters = data.get("net_bytes")
         if not (isinstance(counters, list) and len(counters) == 2):
-            return
-        if any(type(n) is not int or n < 0 or n.bit_length() > 64 for n in counters):
             return
         rx, tx = counters
         now = time.monotonic()

@@ -145,7 +145,7 @@ class SoundOutputSelect(WebOsPlusOnEntity, SelectEntity):
     @property
     @override
     def options(self) -> list[str]:
-        current = self._client.tv_state.sound_output
+        current = self.current_option
         if current and current not in SOUND_OUTPUTS:
             return [*SOUND_OUTPUTS, current]
         return SOUND_OUTPUTS
@@ -153,7 +153,7 @@ class SoundOutputSelect(WebOsPlusOnEntity, SelectEntity):
     @property
     @override
     def current_option(self) -> str | None:
-        return self._client.tv_state.sound_output
+        return self.coordinator.sound_output
 
     @cmd
     @override

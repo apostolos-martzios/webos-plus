@@ -20,12 +20,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import LIVE_TV_APP_ID, LOGGER, SOUND_MODE_LABELS
+from .coordinator import WebOsPlusConfigEntry
+from .entity import WebOsPlusEntity, cmd
 
 TYPE_APP = "app"
 TYPE_INPUT = "input"
 LABEL_TO_SOUND_MODE = {v: k for k, v in SOUND_MODE_LABELS.items()}
-from .coordinator import WebOsPlusConfigEntry
-from .entity import WebOsPlusEntity, cmd
 
 PARALLEL_UPDATES = 0
 
@@ -106,7 +106,7 @@ class WebOsPlusMediaPlayer(WebOsPlusEntity, MediaPlayerEntity):
                 self._attr_state = MediaPlayerState.PAUSED
 
         features = BASE_FEATURES
-        if tv.sound_output != "lineout":
+        if coord.sound_output != "lineout":
             features |= VOLUME_FEATURES
         self._attr_supported_features = features
 
@@ -148,7 +148,7 @@ class WebOsPlusMediaPlayer(WebOsPlusEntity, MediaPlayerEntity):
 
         self._attr_extra_state_attributes.update(
             {
-                "sound_output": tv.sound_output,
+                "sound_output": coord.sound_output,
                 "picture_mode": coord.picture_mode,
                 "sound_mode": coord.settings.get("soundMode"),
             }

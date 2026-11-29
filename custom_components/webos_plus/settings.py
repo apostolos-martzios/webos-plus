@@ -3,13 +3,19 @@
 import re
 from typing import Any
 
+from .const import PICTURE_MODES
+
 # Existing sliders use 0..100. Additional C9 readings have no verified write
 # range across models, so expose them as non-negative, read-only integers.
 SLIDERS = {"backlight", "brightness", "contrast", "color"}
 PICTURE_NUMBERS = SLIDERS | {"sharpness", "truMotionBlur", "truMotionJudder"}
 KEYS = {
-    "picture": PICTURE_NUMBERS | {
-        "pictureMode", "energySaving", "hdrDynamicToneMapping", "peakBrightness",
+    "picture": PICTURE_NUMBERS
+    | {
+        "pictureMode",
+        "energySaving",
+        "hdrDynamicToneMapping",
+        "peakBrightness",
     },
     "sound": {"soundMode", "soundOutput", "eArcSupport", "aiSound", "autoVolume"},
 }
@@ -33,7 +39,7 @@ def number(key: str, value: Any) -> int | None:
 
 def parse_settings(category: str, payload: Any, *, internal: bool = True) -> dict:
     """Extract validated settings for a single category, ignoring individual bad keys."""
-    if not isinstance(payload, dict) or payload.get("category", category) != category:
+    if category not in KEYS or not isinstance(payload, dict) or payload.get("category", category) != category:
         return {}
     if payload.get("returnValue", not internal) is not True:
         return {}
@@ -45,7 +51,11 @@ def parse_settings(category: str, payload: Any, *, internal: bool = True) -> dic
         value = number(key, raw[key]) if key in PICTURE_NUMBERS else identifier(raw[key])
         if value is not None:
             settings[key] = value
-    if internal and category == "picture" and isinstance(dimension := payload.get("dimension"), dict):
+    if (
+        internal
+        and category == "picture"
+        and isinstance(dimension := payload.get("dimension"), dict)
+    ):
         for key in ("input", "dynamicRange"):
             if (value := identifier(dimension.get(key))) is not None:
                 settings[key] = value
@@ -54,12 +64,28 @@ def parse_settings(category: str, payload: Any, *, internal: bool = True) -> dic
 
 # Membership is only a filter on the TV's description. These identifiers were
 # found in the C9 database or in the project's UP75 list, not all exercised.
-SDR_MODES = frozenset({"eco", "normal", "cinema", "game", "expert1", "expert2",
-                       "vivid", "sports", "technicolor", "hdrEffect", "filmMaker"})
-HDR_MODES = frozenset({"hdrCinema", "hdrCinemaBright", "hdrStandard", "hdrVivid",
-                       "hdrGame", "hdrTechnicolor", "hdrExternal"})
-DOLBY_MODES = frozenset({"dolbyHdrCinema", "dolbyHdrCinemaBright", "dolbyHdrGame",
-                         "dolbyHdrStandard", "dolbyHdrVivid", "dolbyHdrDarkAmazon"})
+SDR_MODES = frozenset(PICTURE_MODES) | {"technicolor", "hdrEffect"}
+HDR_MODES = frozenset(
+    {
+        "hdrCinema",
+        "hdrCinemaBright",
+        "hdrStandard",
+        "hdrVivid",
+        "hdrGame",
+        "hdrTechnicolor",
+        "hdrExternal",
+    }
+)
+DOLBY_MODES = frozenset(
+    {
+        "dolbyHdrCinema",
+        "dolbyHdrCinemaBright",
+        "dolbyHdrGame",
+        "dolbyHdrStandard",
+        "dolbyHdrVivid",
+        "dolbyHdrDarkAmazon",
+    }
+)
 
 
 def described_modes(reply: dict) -> list[str]:
@@ -80,8 +106,11 @@ def described_modes(reply: dict) -> list[str]:
         items = values.get("arrayExt")
         if not isinstance(items, list) or len(items) > 128:
             return []
-        items = [i.get("value") for i in items if isinstance(i, dict)
-                 and i.get("visible") is True and i.get("active") is True]
+        items = [
+            i.get("value")
+            for i in items
+            if isinstance(i, dict) and i.get("visible") is True and i.get("active") is True
+        ]
     elif row.get("vtype") == "Array":
         items = values.get("array")
         if not isinstance(items, list) or len(items) > 128:
@@ -107,6 +136,7 @@ def picture_choices(sample: dict, candidates: list[str]) -> list[str]:
     else:
         return [mode]
     return [item for item in candidates if item in family]
+
 
 def hdr_type(sample: dict) -> str | None:
     """C9 captures verify sdr/hdrALLM. Require mode agreement for other-model evidence."""
