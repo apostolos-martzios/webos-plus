@@ -8,11 +8,11 @@
 # and add to /home/root/.ssh/authorized_keys (one line):
 #   command="/var/lib/webos-plus/agent",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... webos_plus
 #
-# Commands (from SSH_ORIGINAL_COMMAND): version | stats | picture | free-memory
+# Commands (from SSH_ORIGINAL_COMMAND): version | stats | telemetry | picture | sound | picture-modes | free-memory
 # stats: memory, CPU, load, uptime, network byte counters, storage, picture mode, top processes.
 # Output is one JSON object per call. Plain BusyBox sh + awk, no other tools.
 
-VERSION=2
+VERSION=3
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
 # luna-send exits without output when its stdin is closed (as it is over SSH
@@ -21,7 +21,7 @@ PATH=/bin:/sbin:/usr/bin:/usr/sbin
 luna() {
   out=$(sleep 1 | luna-send -n 1 "$1" "$2" 2>/dev/null)
   [ -n "$out" ] || out=$(sleep 3 | luna-send -n 1 "$1" "$2" 2>/dev/null)
-  echo "$out"
+  printf '%s\n' "$out"
 }
 
 meminfo() {
@@ -57,14 +57,15 @@ procs() {
 }
 
 stats() {
-  # picture mode comes from luna (about 1 s); fetch it while the CPU is sampled
-  tmp=/tmp/webos-plus-agent.$$
-  luna luna://com.webos.settingsservice/getSystemSettings '{"category":"picture","keys":["pictureMode"]}' > "$tmp" &
+  # Preserve the flat v1/v2 stats fields for older HA installations. The v3
+  # client reads settings separately and requests telemetry between samples.
+  pm="" dr=""
+  if [ "$1" = legacy ]; then
+    out=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"picture","keys":["pictureMode"]}')
+    pm=$(printf '%s' "$out" | sed -n 's/.*"pictureMode":"\([A-Za-z0-9_.-]*\)".*/\1/p')
+    dr=$(printf '%s' "$out" | sed -n 's/.*"dynamicRange":"\([A-Za-z0-9_.-]*\)".*/\1/p')
+  fi
   cpu=$(cpu_busy_pct)
-  wait
-  pm=$(sed -n 's/.*"pictureMode":"\([^"]*\)".*/\1/p' "$tmp")
-  dr=$(sed -n 's/.*"dynamicRange":"\([^"]*\)".*/\1/p' "$tmp")
-  rm -f "$tmp"
   list=$(procs)
   top=$(echo "$list" | head -5 | awk '{ gsub(/["\\]/, "", $2); printf "%s[\"%s\",%s]", (NR>1?",":""), $2, $1 }')
   netflix=$(echo "$list" | awk 'tolower($2) ~ /netflix/ { s += $1 } END { print s+0 }')
@@ -73,9 +74,17 @@ stats() {
     "$(cut -d' ' -f1 /proc/loadavg)" "$(cut -d. -f1 /proc/uptime)" "$netflix" "$(net_bytes)" "$(storage)" "$pm" "$dr" "$top"
 }
 
+# Fixed Luna arguments only. Each SSH channel carries one complete JSON reply.
 picture() {
-  out=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"picture","keys":["pictureMode"]}')
-  [ -n "$out" ] && echo "$out" || echo '{"returnValue":false,"errorText":"no reply"}'
+  luna luna://com.webos.settingsservice/getSystemSettings '{"category":"picture","keys":["pictureMode","backlight","brightness","contrast","color","energySaving","sharpness","peakBrightness","hdrDynamicToneMapping","truMotionBlur","truMotionJudder"]}'
+}
+
+sound() {
+  luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundMode","soundOutput","eArcSupport","aiSound","autoVolume"]}'
+}
+
+picture_modes() {
+  luna luna://com.webos.settingsservice/getSystemSettingDesc '{"category":"picture","keys":["pictureMode"]}'
 }
 
 # Close apps running in the background. Never the foreground app, Home,
@@ -102,8 +111,13 @@ free_memory() {
 
 case "${SSH_ORIGINAL_COMMAND:-$1}" in
   version) printf '{"version":%s}\n' "$VERSION" ;;
-  stats) stats ;;
+  stats) stats legacy ;;
+  telemetry) stats ;;
+  sound) sound ;;
+  picture-modes) picture_modes ;;
   picture) picture ;;
+  picture-basic) luna luna://com.webos.settingsservice/getSystemSettings '{"category":"picture","keys":["pictureMode","backlight","brightness","contrast","color","energySaving"]}' ;;
+  sound-basic) luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundMode"]}' ;;
   free-memory) free_memory ;;
   *) echo '{"error":"unknown command"}'; exit 2 ;;
 esac

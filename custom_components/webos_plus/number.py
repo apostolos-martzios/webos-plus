@@ -57,13 +57,9 @@ class PictureNumber(WebOsPlusOnEntity, NumberEntity):
     @property
     @override
     def native_value(self) -> float | None:
-        value = self.coordinator.settings.get(self.entity_description.key)
-        try:
-            return float(value) if value is not None else None
-        except ValueError:
-            return None
+        return self.coordinator.settings.get(self.entity_description.key)
 
     @cmd
     @override
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_setting("picture", self.entity_description.key, int(value))
+        await self.coordinator.async_set_setting("picture", self.entity_description.key, value)

@@ -1,0 +1,23 @@
+{
+    "dimension": {
+        "pictureMode": "hdrGame",
+        "input": "hdmi3",
+        "_3dStatus": "2d",
+        "dynamicRange": "hdrALLM"
+    },
+    "subscribed": false,
+    "category": "picture",
+    "method": "getSystemSettings",
+    "settings": {
+        "peakBrightness": "high",
+        "brightness": 50,
+        "pictureMode": "hdrGame",
+        "contrast": 100,
+        "energySaving": "auto",
+        "color": "55",
+        "hdrDynamicToneMapping": "HGIG",
+        "sharpness": 5,
+        "backlight": "100"
+    },
+    "returnValue": true
+}

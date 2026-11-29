@@ -203,7 +203,9 @@ class WebOsPlusOptionsFlow(OptionsFlow):
                 host_key = entry.data.get(CONF_AGENT_HOST_KEY) or await async_fetch_host_key(host)
                 agent = await self.hass.async_add_executor_job(TvAgent, host, private, host_key)
                 try:
-                    await agent.async_run("version")
+                    reply = await agent.async_run("version")
+                    if type(reply.get("version")) is not int or reply["version"] < 1:
+                        raise AgentError("invalid agent version")
                 finally:
                     await agent.async_close()
             except AgentAuthError:

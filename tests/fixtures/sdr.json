@@ -1,0 +1,25 @@
+{
+    "dimension": {
+        "pictureMode": "eco",
+        "input": "dtv",
+        "_3dStatus": "2d",
+        "dynamicRange": "sdr"
+    },
+    "subscribed": false,
+    "category": "picture",
+    "method": "getSystemSettings",
+    "settings": {
+        "truMotionBlur": "10",
+        "peakBrightness": "off",
+        "brightness": "50",
+        "pictureMode": "eco",
+        "contrast": "100",
+        "truMotionJudder": "0",
+        "energySaving": "auto",
+        "color": "60",
+        "hdrDynamicToneMapping": "on",
+        "sharpness": "25",
+        "backlight": "80"
+    },
+    "returnValue": true
+}

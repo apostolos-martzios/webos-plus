@@ -72,7 +72,7 @@ class WebOsPlusAgentEntity(CoordinatorEntity[WebOsPlusAgentCoordinator]):
     @property
     def available(self) -> bool:
         """Available while there is fresh agent data."""
-        return super().available and bool(self.coordinator.data)
+        return self.coordinator.main.is_on and super().available and bool(self.coordinator.data)
 
 
 def cmd[_EntityT: WebOsPlusEntity, _R, **_P](

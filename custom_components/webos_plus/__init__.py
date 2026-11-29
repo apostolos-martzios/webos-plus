@@ -14,7 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .agent import TvAgent
-from .const import CONF_AGENT, CONF_AGENT_HOST_KEY, CONF_AGENT_KEY, DOMAIN, PLATFORMS
+from .const import CONF_AGENT, CONF_AGENT_HOST_KEY, CONF_AGENT_KEY, DOMAIN, PLATFORMS, STATS_APP_IDS
 from .coordinator import WebOsPlusAgentCoordinator, WebOsPlusConfigEntry, WebOsPlusCoordinator
 from .services import async_setup_services
 
@@ -59,6 +59,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsPlusConfigEntry) ->
         )
         coordinator.agent = WebOsPlusAgentCoordinator(hass, entry, coordinator, agent)
         # not first_refresh: a failing agent must not stop the TV from loading
+        coordinator.agent.set_live(coordinator.is_on and client.tv_state.current_app_id in STATS_APP_IDS)
+        # Settings polling also serves entities on the main coordinator when all
+        # telemetry entities have been disabled in the registry.
+        entry.async_on_unload(coordinator.agent.async_add_listener(coordinator.async_update_listeners))
         await coordinator.agent.async_refresh()
         entry.async_on_unload(agent.async_close)
 

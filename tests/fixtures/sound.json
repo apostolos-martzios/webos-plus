@@ -1,0 +1,16 @@
+{
+    "dimension": {
+        "input": "dtv"
+    },
+    "subscribed": false,
+    "category": "sound",
+    "method": "getSystemSettings",
+    "settings": {
+        "eArcSupport": "off",
+        "soundMode": "standard",
+        "autoVolume": "off",
+        "aiSound": "off",
+        "soundOutput": "external_arc"
+    },
+    "returnValue": true
+}

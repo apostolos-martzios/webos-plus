@@ -64,6 +64,13 @@ class SettingSelect(WebOsPlusOnEntity, SelectEntity):
 
     @property
     @override
+    def options(self) -> list[str]:
+        choices = self.entity_description.options or []
+        current = self.coordinator.settings.get(self.entity_description.setting)
+        return [*choices, current] if current and current not in choices else choices
+
+    @property
+    @override
     def current_option(self) -> str | None:
         value = self.coordinator.settings.get(self.entity_description.setting)
         return value if value in self.options else None
@@ -173,37 +180,20 @@ class PictureModeSelect(WebOsPlusOnEntity, RestoreEntity, SelectEntity):
     @override
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self._agent:
-            self.async_on_remove(self._agent.async_add_listener(self._handle_coordinator_update))
-        if (last := await self.async_get_last_state()) and last.state in PICTURE_MODES:
-            self.coordinator.picture_mode = last.state
-
-    def _agent_mode(self) -> str | None:
-        if self._agent and self._agent.data:
-            return self._agent.data.get("picture_mode") or None
-        return None
+        if not self._agent and (last := await self.async_get_last_state()) and last.state in PICTURE_MODES:
+            self.coordinator.assumed_mode = last.state
 
     @property
     @override
     def options(self) -> list[str]:
-        # HDR content uses its own modes (hdrStandard, dolbyHdrCinema, ...)
-        current = self.current_option
-        if current and current not in PICTURE_MODES:
-            return [*PICTURE_MODES, current]
-        return PICTURE_MODES
+        return self.coordinator.picture_options
 
     @property
     @override
     def current_option(self) -> str | None:
-        return self._agent_mode() or self.coordinator.picture_mode
+        return self.coordinator.picture_mode
 
     @cmd
     @override
     async def async_select_option(self, option: str) -> None:
         await self.coordinator.async_set_setting("picture", "pictureMode", option)
-        self.coordinator.picture_mode = option
-        if self._agent and self._agent.data:
-            self._agent.data["picture_mode"] = option  # until the next read confirms it
-        self.async_write_ha_state()
-        if self._agent:
-            await self._agent.async_request_refresh()

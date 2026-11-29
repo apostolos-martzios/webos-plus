@@ -17,11 +17,17 @@ from .const import LOGGER
 
 AGENT_USER = "root"
 AGENT_TIMEOUT = 20  # seconds for one command (stats takes about 1 s)
+COMMANDS = frozenset({"version", "stats", "telemetry", "picture", "picture-basic", "sound", "sound-basic", "picture-modes", "free-memory"})
+MAX_REPLY = 64 * 1024
 KEY_COMMENT = "webos_plus"
 
 
 class AgentError(Exception):
     """The agent could not be reached or returned an error."""
+
+
+class AgentReplyError(AgentError):
+    """An individual command failed or returned malformed data."""
 
 
 class AgentAuthError(AgentError):
@@ -62,6 +68,7 @@ class TvAgent:
         self._key = asyncssh.import_private_key(private_key)
         self._known_hosts = asyncssh.import_known_hosts(f"{host} {host_key}\n")
         self._conn: asyncssh.SSHClientConnection | None = None
+        self._closed = False
         self._lock = asyncio.Lock()
 
     async def _async_connect(self) -> asyncssh.SSHClientConnection:
@@ -71,6 +78,7 @@ class TvAgent:
             client_keys=[self._key],
             known_hosts=self._known_hosts,
             agent_path=None,
+            preferred_auth="publickey",
             config=[],
             connect_timeout=10,
             keepalive_interval=30,
@@ -78,42 +86,58 @@ class TvAgent:
 
     async def async_run(self, command: str) -> dict[str, Any]:
         """Run one agent command and return its JSON reply."""
+        if command not in COMMANDS:
+            raise AgentError("unsupported agent command")
         async with self._lock:
+            if self._closed:
+                raise AgentError("agent connection is closed")
             for attempt in (1, 2):
                 try:
                     if self._conn is None:
                         self._conn = await self._async_connect()
                     async with asyncio.timeout(AGENT_TIMEOUT):
-                        result = await self._conn.run(command, check=False)
-                    break
+                        return await self._read_reply(self._conn, command)
                 except asyncssh.PermissionDenied as err:
                     await self._async_close()
-                    raise AgentAuthError(f"the TV refused the key: {err}") from err
-                except (OSError, TimeoutError, asyncssh.Error) as err:
+                    raise AgentAuthError("the TV refused the agent key") from err
+                except (OSError, asyncssh.Error) as err:
                     await self._async_close()
-                    if attempt == 2:
-                        raise AgentError(f"{command}: {err!r}") from err
-                    LOGGER.debug("%s: agent connection lost, reconnecting: %r", self.host, err)
+                    # Only replay read-only commands on a dropped connection.
+                    if attempt == 2 or isinstance(err, TimeoutError) or command == "free-memory":
+                        raise AgentError(f"{command}: SSH connection or command failed") from err
+                    LOGGER.debug("%s: reconnecting the agent", self.host)
+        raise AssertionError("unreachable")
 
-        out = str(result.stdout or "").strip()
+    @staticmethod
+    async def _read_reply(conn: asyncssh.SSHClientConnection, command: str) -> dict[str, Any]:
+        """Bound stdout while streaming. Never log remote output."""
+        async with conn.create_process(command, encoding=None, stderr=asyncssh.DEVNULL) as proc:
+            buf = bytearray()
+            while chunk := await proc.stdout.read(8192):
+                buf.extend(chunk)
+                if len(buf) > MAX_REPLY:
+                    raise AgentReplyError(f"{command}: reply too large")
+            await proc.wait_closed()
+            if proc.exit_status != 0:
+                raise AgentReplyError(f"{command}: agent command failed")
         try:
-            data = json.loads(out.splitlines()[-1]) if out else None
-        except ValueError as err:
-            raise AgentError(f"{command}: not JSON: {out[:200]!r}") from err
-        if not isinstance(data, dict):
-            raise AgentError(f"{command}: empty reply (exit {result.exit_status})")
-        if "error" in data:
-            raise AgentError(f"{command}: {data['error']}")
+            data = json.loads(buf)
+        except (ValueError, RecursionError) as err:
+            raise AgentReplyError(f"{command}: invalid JSON") from err
+        if not isinstance(data, dict) or "error" in data:
+            raise AgentReplyError(f"{command}: invalid reply")
         return data
 
     async def _async_close(self) -> None:
         if self._conn is not None:
             self._conn.close()
-            with suppress(Exception):
-                await self._conn.wait_closed()
+            with suppress(OSError, asyncssh.Error, TimeoutError):
+                async with asyncio.timeout(3):
+                    await self._conn.wait_closed()
             self._conn = None
 
     async def async_close(self) -> None:
         """Close the connection."""
+        self._closed = True
         async with self._lock:
             await self._async_close()
