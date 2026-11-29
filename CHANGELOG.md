@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0b1 — fork development build
+
+- Read existing picture and sound settings from SSAP and optional protocol 3 grouped reads. Copy this branch’s `tv/agent.sh` to the TV to enable extended reads.
+- Verify picture-mode choices against the current range and TV description. Add read-only picture, sound, HDR and ALLM diagnostics.
+- Add automated C9 fixture, SSH and Home Assistant lifecycle tests. [Installation, limitations, C9 acceptance tests and rollback](docs/extended-root-settings.md)
+
 ## 0.5.1 - 2026-11-17
 
 - Brand images (`brand/`): the webOS logo with a red "+", in light and dark variants, so

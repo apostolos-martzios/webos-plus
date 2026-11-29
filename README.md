@@ -4,7 +4,7 @@ A Home Assistant custom integration for LG webOS TVs, built on the same
 [`aiowebostv`](https://github.com/home-assistant-libs/aiowebostv) library as the
 built-in **LG webOS TV** integration, with a few things the built-in one doesn't do.
 
-> Status: early (0.5.1). Tested on one LG 55UP7550 (webOS 6.0, 2021, rooted with webOS Homebrew for the optional root agent) with Home Assistant 2026.11.
+> **Development build 0.6.0b1** adds grouped picture and sound readback for older rooted TVs. The original 0.5.1 release was tested on an LG 55UP7550. This branch uses real LG C9 recordings and still needs physical C9 verification. [Install this build, upgrade the agent, test and roll back](docs/extended-root-settings.md)
 
 ## What's different
 
@@ -20,8 +20,8 @@ built-in **LG webOS TV** integration, with a few things the built-in one doesn't
 | Pairing | 10 s to accept on the TV | 60 s |
 
 Settings are changed without root (the TV runs a `luna://` call on behalf of an
-invisible notification) and are kept in sync by subscriptions, so changes made
-with the physical remote show up immediately.
+invisible notification) and are kept in sync by available SSAP updates and grouped reads. Agent v3 can
+read the active picture and sound settings on older rooted TVs.
 
 **Picture mode** can be set but not read back without root on webOS 6, so its
 state is the last value set from Home Assistant, unless the optional root agent
@@ -93,7 +93,9 @@ keys:
     data: {entity_id: media_player.my_tv, command: media.controls/play}
 ```
 
-## Install
+## Install the original upstream release
+
+For the C9 development build, follow the [fork installation guide](docs/extended-root-settings.md).
 
 [![Open your Home Assistant instance and open this repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=eftalor&repository=webos-plus&category=integration)
 
@@ -117,8 +119,7 @@ It can run next to the built-in integration (the TV accepts several paired apps)
 On a TV rooted with [webOS Homebrew](https://www.webosbrew.org/) the integration can read
 what SSAP won't tell it. It runs `tv/agent.sh` over SSH as the *forced command* of a key that
 Home Assistant generates, so that key can only run the agent's fixed commands
-(`version`, `stats`, `free-memory`) and never gets a shell. `stats` is polled every 30 s
-while the TV is on and takes about a second on the TV. Network and storage need agent
+including `version`, `stats` and `free-memory`. Protocol 3 adds fixed grouped reads and a picture-mode descriptor query. Telemetry normally runs every 30 seconds while the TV is on. Network and storage need agent
 version 2 (copy the new `tv/agent.sh` again after updating from 0.4.x).
 
 **TV Stats app (coming soon):** webos-plus-stats is a separate
