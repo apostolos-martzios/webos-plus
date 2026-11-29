@@ -38,7 +38,7 @@
         },
         "data_description": {
           "macs": "Filled in automatically when pairing (wired and Wi-Fi).",
-          "root_agent": "Adds memory, CPU and swap sensors, the real picture mode and a Free memory button. Needs SSH root access to the TV."
+          "root_agent": "Reads TV health and picture and sound settings over restricted SSH. Enables the Free memory button."
         }
       },
       "agent": {
@@ -176,6 +176,49 @@
       },
       "last_boot": {
         "name": "Last boot"
+      },
+      "picture_input": {
+        "name": "Active picture input"
+      },
+      "dynamic_range": {
+        "name": "Dynamic range"
+      },
+      "hdr_type": {
+        "name": "HDR type",
+        "state": {
+          "sdr": "SDR",
+          "hdr": "HDR",
+          "dolby_vision": "Dolby Vision"
+        }
+      },
+      "sharpness": {
+        "name": "Sharpness"
+      },
+      "peak_brightness": {
+        "name": "Peak brightness"
+      },
+      "hdr_dynamic_tone_mapping": {
+        "name": "HDR dynamic tone mapping"
+      },
+      "trumotion_blur": {
+        "name": "TruMotion blur"
+      },
+      "trumotion_judder": {
+        "name": "TruMotion judder"
+      },
+      "earc_support": {
+        "name": "eARC support"
+      },
+      "ai_sound": {
+        "name": "AI Sound"
+      },
+      "auto_volume": {
+        "name": "Auto volume"
+      }
+    },
+    "binary_sensor": {
+      "allm": {
+        "name": "Auto low latency mode"
       }
     }
   },

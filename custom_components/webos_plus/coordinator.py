@@ -45,7 +45,7 @@ from .const import (
     WS_PORT,
 )
 
-from .settings import SLIDERS, identifier, number, parse_settings
+from .settings import SLIDERS, described_modes, identifier, number, parse_settings, picture_choices
 
 type WebOsPlusConfigEntry = ConfigEntry[WebOsPlusCoordinator]
 
@@ -291,8 +291,14 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
                 ("picture", "energySaving"): ENERGY_SAVING,
                 ("sound", "soundMode"): SOUND_MODES,
             }.get((category, key), [])
+            if options and value not in options and identifier(value) and value == self.settings.get(key):
+                return
             if not identifier(value) or value not in options:
                 raise HomeAssistantError("Unsupported setting or option")
+        if key == "pictureMode" and self.agent:
+            # A game or stream can enter HDR without the foreground app changing.
+            # Check the live context before dispatching an option from an older UI.
+            await self.agent.async_check_picture_mode(value)
         await async_luna_request(
             self.client, LUNA_SET_SYSTEM_SETTINGS, {"category": category, "settings": {key: value}}
         )
@@ -306,10 +312,9 @@ class WebOsPlusCoordinator(DataUpdateCoordinator[None]):
 
     @property
     def picture_options(self) -> list[str]:
-        current = self.picture_mode
-        if current and current not in PICTURE_MODES:
-            return [*PICTURE_MODES, current]
-        return PICTURE_MODES
+        if not self.agent:
+            return PICTURE_MODES
+        return self.agent.mode_options(self.root_settings)
 
     @callback
     def _refresh_after_write(self) -> None:
@@ -356,12 +361,17 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._net_prev: tuple[float, int, int] | None = None
 
         self._version = 0
+        self._mode_context: tuple | None = None
+        self._mode_expires = 0.0
+        self._mode_candidates: list[str] = []
         self._next_settings = 0.0
         self._basic: set[str] = set()
 
     def invalidate(self) -> None:
         """Discard capabilities and counters tied to the previous context."""
         self._next_settings = 0
+        self._mode_context = None
+        self._mode_candidates = []
         self._basic.clear()
         self._net_prev = None
 
@@ -388,6 +398,38 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._basic.add(category)
                 return values
         return {}
+
+    def mode_options(self, sample: dict) -> list[str]:
+        if self._version in (1, 2) and sample.get("dynamicRange") == "sdr":
+            mode = sample.get("pictureMode")
+            if mode in PICTURE_MODES:
+                return PICTURE_MODES
+        return picture_choices(sample, self._mode_candidates)
+
+    async def _discover_modes(self) -> list[str]:
+        try:
+            return described_modes(await self.agent.async_run("picture-modes"))
+        except AgentReplyError:
+            return []
+
+    async def async_check_picture_mode(self, option: str) -> None:
+        """Revalidate the selected identifier immediately before the existing write."""
+        generation = self.main.generation
+        try:
+            sample = await self._read_category("picture") if self._version >= 3 else parse_settings(
+                "picture", await self.agent.async_run("picture")
+            )
+            if generation != self.main.generation or not self.main.is_on:
+                raise HomeAssistantError("Picture context changed")
+            if self._version >= 3:
+                options = picture_choices(sample, await self._discover_modes())
+            else:
+                options = self.mode_options(sample)
+        except AgentError as err:
+            raise HomeAssistantError("Could not verify the active picture context") from err
+        if generation != self.main.generation or not self.main.is_on or option not in options:
+            self.request_settings()
+            raise HomeAssistantError("Picture mode is unavailable in the current context")
 
     @callback
     def set_live(self, live: bool) -> None:
@@ -419,6 +461,13 @@ class WebOsPlusAgentCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sample = await self._read_category("picture")
                 if generation != self.main.generation or not self.main.is_on:
                     return {}
+                context = tuple(sample.get(k) for k in ("input", "dynamicRange", "pictureMode"))
+                if context != self._mode_context or time.monotonic() >= self._mode_expires:
+                    candidates = await self._discover_modes() if sample.get("pictureMode") else []
+                    if generation != self.main.generation or not self.main.is_on:
+                        return {}
+                    self._mode_candidates, self._mode_context = candidates, context
+                    self._mode_expires = time.monotonic() + 300
                 sample.update(await self._read_category("sound"))
                 if generation != self.main.generation or not self.main.is_on:
                     return {}

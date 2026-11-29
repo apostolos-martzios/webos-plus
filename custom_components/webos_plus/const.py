@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 DOMAIN = "webos_plus"
 LOGGER = logging.getLogger(__package__)
 PLATFORMS = [
+    Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,

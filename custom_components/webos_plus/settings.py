@@ -50,3 +50,71 @@ def parse_settings(category: str, payload: Any, *, internal: bool = True) -> dic
             if (value := identifier(dimension.get(key))) is not None:
                 settings[key] = value
     return settings
+
+
+# Membership is only a filter on the TV's description. These identifiers were
+# found in the C9 database or in the project's UP75 list, not all exercised.
+SDR_MODES = frozenset({"eco", "normal", "cinema", "game", "expert1", "expert2",
+                       "vivid", "sports", "technicolor", "hdrEffect", "filmMaker"})
+HDR_MODES = frozenset({"hdrCinema", "hdrCinemaBright", "hdrStandard", "hdrVivid",
+                       "hdrGame", "hdrTechnicolor", "hdrExternal"})
+DOLBY_MODES = frozenset({"dolbyHdrCinema", "dolbyHdrCinemaBright", "dolbyHdrGame",
+                         "dolbyHdrStandard", "dolbyHdrVivid", "dolbyHdrDarkAmazon"})
+
+
+def described_modes(reply: dict) -> list[str]:
+    """Read the OSE settings-service descriptor. Ignore ambiguous or disabled rows."""
+    if reply.get("returnValue") is not True or reply.get("category", "picture") != "picture":
+        return []
+    rows = reply.get("results", reply.get("descriptions"))
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(row := rows[0], dict):
+        return []
+    if row.get("key") != "pictureMode" or row.get("category", "picture") != "picture":
+        return []
+    ui, values = row.get("ui", {}), row.get("values")
+    if not isinstance(ui, dict) or not isinstance(values, dict):
+        return []
+    if any(ui.get(key, True) is not True for key in ("active", "visible")):
+        return []
+    if row.get("vtype") == "ArrayExt":
+        items = values.get("arrayExt")
+        if not isinstance(items, list) or len(items) > 128:
+            return []
+        items = [i.get("value") for i in items if isinstance(i, dict)
+                 and i.get("visible") is True and i.get("active") is True]
+    elif row.get("vtype") == "Array":
+        items = values.get("array")
+        if not isinstance(items, list) or len(items) > 128:
+            return []
+    else:
+        return []
+    return list(dict.fromkeys(item for item in items if identifier(item)))
+
+
+def picture_choices(sample: dict, candidates: list[str]) -> list[str]:
+    """Only offer discovered alternatives corroborated by the active mode family."""
+    mode, raw = sample.get("pictureMode"), sample.get("dynamicRange")
+    if not mode:
+        return []
+    if mode not in candidates:
+        return [mode]
+    if raw == "sdr" and mode in SDR_MODES:
+        family = SDR_MODES
+    elif raw in ("hdr", "hdrALLM") and mode in HDR_MODES:
+        family = HDR_MODES
+    elif raw == "dolbyHdr" and mode in DOLBY_MODES:
+        family = DOLBY_MODES
+    else:
+        return [mode]
+    return [item for item in candidates if item in family]
+
+def hdr_type(sample: dict) -> str | None:
+    """C9 captures verify sdr/hdrALLM. Require mode agreement for other-model evidence."""
+    raw, mode = sample.get("dynamicRange"), sample.get("pictureMode")
+    if raw == "sdr":
+        return "sdr"
+    if raw == "hdrALLM" or (raw == "hdr" and mode in HDR_MODES):
+        return "hdr"
+    if raw == "dolbyHdr" and mode in DOLBY_MODES:
+        return "dolby_vision"
+    return None

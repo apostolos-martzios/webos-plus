@@ -253,3 +253,71 @@ class Synchronization(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HomeAssistantError):
                 await self.main.async_set_setting(category, key, value)
         self.client.request.assert_not_called()
+
+    async def test_mode_discovery_and_context_guard_at_write_time(self):
+        items = [{"value": mode, "visible": True, "active": True}
+                 for mode in ("eco", "cinema", "hdrEffect", "hdrGame", "hdrCinema")]
+        items += [{"value": "vivid", "active": False, "visible": True},
+                  {"value": "normal", "active": True, "visible": False}]
+        self.replies["picture-modes"] = {"returnValue": True, "results": [{
+            "key": "pictureMode", "category": "picture", "vtype": "ArrayExt",
+            "values": {"arrayExt": items},
+        }]}
+        await self.sample()
+        self.assertEqual(self.mode.options, ["eco", "cinema", "hdrEffect"])
+        self.replies["picture"] = fixture("hdr")
+        with self.assertRaises(HomeAssistantError):
+            await self.mode.async_select_option("cinema")
+        self.client.request.assert_not_called()
+        await asyncio.gather(*self.tasks)
+        self.assertEqual(self.mode.options, ["hdrGame", "hdrCinema"])
+        self.client.request.return_value = {"alertId": "test"}
+        await self.mode.async_select_option("hdrCinema")
+        self.assertEqual(self.mode.current_option, "hdrGame")
+        self.replies["picture"] = fixture("sdr")
+        await self.sample()
+        self.assertIn("eco", self.mode.options)
+        self.assertNotIn("hdrGame", self.mode.options)
+
+    async def test_unexpected_mode_and_diagnostics(self):
+        from custom_components.webos_plus.binary_sensor import AllmSensor
+        from custom_components.webos_plus.sensor import SettingsSensor
+
+        hdr = SettingsSensor(self.entry, "hdr_type", "dynamicRange")
+        tone = SettingsSensor(self.entry, "hdr_dynamic_tone_mapping", "hdrDynamicToneMapping")
+        allm = AllmSensor(self.entry, "allm")
+        await self.sample()
+        self.assertEqual(hdr.native_value, "sdr")
+        self.assertIsNone(allm.is_on)
+        self.replies["picture"] = fixture("hdr")
+        await self.sample()
+        self.assertEqual(hdr.native_value, "hdr")
+        self.assertEqual(tone.native_value, "HGIG")
+        self.assertIs(allm.is_on, True)
+        self.replies["picture"]["dimension"]["dynamicRange"] = "newRange"
+        self.replies["picture"]["settings"]["pictureMode"] = "unexpectedMode"
+        await self.sample()
+        self.assertEqual(self.mode.options, ["unexpectedMode"])
+        self.assertEqual(self.mode.current_option, "unexpectedMode")
+        self.assertIsNone(hdr.native_value)
+        self.assertIsNone(allm.is_on)
+
+
+class Descriptions(unittest.TestCase):
+    def test_synthetic_descriptors_and_other_model_evidence(self):
+        from custom_components.webos_plus.settings import described_modes, hdr_type, picture_choices
+
+        row = {"key": "pictureMode", "vtype": "Array",
+               "values": {"array": ["dolbyHdrCinema", "eco", "dolbyHdrGame", "bad;id"]}}
+        reply = {"returnValue": True, "results": [row]}
+        choices = described_modes(reply)
+        self.assertNotIn("bad;id", choices)
+        sample = {"pictureMode": "dolbyHdrGame", "dynamicRange": "dolbyHdr"}
+        self.assertEqual(picture_choices(sample, choices), ["dolbyHdrCinema", "dolbyHdrGame"])
+        self.assertEqual(hdr_type(sample), "dolby_vision")
+        self.assertIsNone(hdr_type(sample | {"dynamicRange": "unverified"}))
+        for invalid in (row | {"ui": {"active": False}}, row | {"key": "other"},
+                        row | {"values": []}, row | {"category": "sound"}, {"key": None}):
+            self.assertEqual(described_modes(reply | {"results": [invalid]}), [])
+        self.assertEqual(described_modes(reply | {"returnValue": False}), [])
+        self.assertEqual(picture_choices(sample, []), ["dolbyHdrGame"])

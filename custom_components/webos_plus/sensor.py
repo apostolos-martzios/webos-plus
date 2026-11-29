@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import WebOsPlusConfigEntry
 from .entity import WebOsPlusAgentEntity, WebOsPlusEntity
+from .settings import hdr_type
 
 PARALLEL_UPDATES = 0
 
@@ -33,7 +34,48 @@ async def async_setup_entry(
     entities: list[SensorEntity] = [PowerStateSensor(entry), CurrentAppSensor(entry)]
     if entry.runtime_data.agent:
         entities += [AgentSensor(entry, d) for d in AGENT_SENSORS]
+        entities += [SettingsSensor(entry, key, field) for key, field in SETTINGS_FIELDS.items()]
     async_add_entities(entities)
+
+
+# New settings have verified reads, but no verified writes through the existing
+# TV notification transport. Keep the raw values available for diagnostics.
+SETTINGS_FIELDS = {
+    "picture_input": "input",
+    "dynamic_range": "dynamicRange",
+    "hdr_type": "dynamicRange",
+    "sharpness": "sharpness",
+    "peak_brightness": "peakBrightness",
+    "hdr_dynamic_tone_mapping": "hdrDynamicToneMapping",
+    "trumotion_blur": "truMotionBlur",
+    "trumotion_judder": "truMotionJudder",
+    "earc_support": "eArcSupport",
+    "ai_sound": "aiSound",
+    "auto_volume": "autoVolume",
+}
+
+
+class SettingsSensor(WebOsPlusAgentEntity, SensorEntity):
+    """A diagnostic reading for the current content."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, entry: WebOsPlusConfigEntry, key: str, field: str) -> None:
+        super().__init__(entry, key)
+        self._attr_translation_key = key
+        self._field = field
+        if key == "hdr_type":
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ["sdr", "hdr", "dolby_vision"]
+
+    @property
+    @override
+    def native_value(self) -> str | int | None:
+        sample = self.coordinator.main.root_settings
+        if self.translation_key == "hdr_type":
+            return hdr_type(sample)
+        return sample.get(self._field)
 
 
 def _mib(kb: Any) -> float | None:
